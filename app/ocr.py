@@ -3,6 +3,7 @@ import re
 import json
 import base64
 import logging
+from datetime import datetime
 from typing import Optional
 
 from common.repositories import ReceiptRepository
@@ -223,7 +224,7 @@ async def process_receipt(image_data: bytes, filename: str, db=None):
     else:
         category = "Other"
 
-    # Step 4: Store in database
+    # Step 4: Store receipt in database
     repo = ReceiptRepository(db)
     receipt = repo.create(
         filename=filename,
@@ -236,6 +237,25 @@ async def process_receipt(image_data: bytes, filename: str, db=None):
         line_items=line_items,
         confidence=confidence,
     )
+
+    # Step 5: Auto-create expense from receipt data
+    if total and total > 0:
+        try:
+            from common.repositories import ExpenseRepository
+            from common.schemas import ExpenseCreate
+            expense_repo = ExpenseRepository(db)
+            today = receipt_date or datetime.utcnow().strftime("%Y-%m-%d")
+            expense_repo.create(
+                receipt_id=receipt.id,
+                category=category or "Other",
+                amount=total,
+                description=f"Receipt from {vendor or 'unknown'} ({receipt_date or 'unknown date'})",
+                date=today,
+                is_recurring=False,
+            )
+            logger.info(f"Auto-created expense for receipt {receipt.id}: RM {total}")
+        except Exception as e:
+            logger.error(f"Failed to auto-create expense: {e}")
 
     return ReceiptUploadResponse(
         receipt_id=receipt.id,
