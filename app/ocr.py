@@ -3,7 +3,7 @@ import re
 import json
 import base64
 import logging
-from datetime import datetime
+from datetime import datetime, date
 from typing import Optional
 
 from common.repositories import ReceiptRepository
@@ -110,7 +110,29 @@ def _extract_total(text: str) -> Optional[float]:
     return None
 
 
-def _extract_date(text: str) -> Optional[str]:
+def _parse_date(date_str: str) -> Optional[date]:
+    """Parse a date string in DD/MM/YYYY or YYYY-MM-DD format to a date object."""
+    if not date_str:
+        return None
+    date_str = date_str.strip().replace("-", "/")
+    # Try DD/MM/YYYY first
+    match = re.match(r'^(\d{1,2})/(\d{1,2})/(\d{4})$', date_str)
+    if match:
+        try:
+            return date(int(match.group(3)), int(match.group(2)), int(match.group(1)))
+        except ValueError:
+            pass
+    # Try YYYY/MM/DD
+    match = re.match(r'^(\d{4})/(\d{1,2})/(\d{1,2})$', date_str)
+    if match:
+        try:
+            return date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        except ValueError:
+            pass
+    return None
+
+
+def _extract_date(text: str) -> Optional[date]:
     lines = text.strip().split("\n")
     patterns = [
         re.compile(r'(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})'),
@@ -120,7 +142,9 @@ def _extract_date(text: str) -> Optional[str]:
         for line in lines:
             match = pattern.search(line)
             if match:
-                return match.group(1)
+                parsed = _parse_date(match.group(1))
+                if parsed:
+                    return parsed
     return None
 
 
@@ -182,11 +206,16 @@ async def process_receipt(image_data: bytes, filename: str, db=None):
     if vision_data:
         vendor = vision_data.get("vendor") or vendor
         total = vision_data.get("total") or total
-        receipt_date = vision_data.get("date") or receipt_date
+        # Parse date from vision response (returns DD/MM/YYYY string)
+        vision_date_str = vision_data.get("date")
+        if vision_date_str:
+            parsed = _parse_date(vision_date_str)
+            if parsed:
+                receipt_date = parsed
         if vision_data.get("line_items"):
             line_items = vision_data["line_items"]
         confidence = 0.95
-        logger.info(f"Vision AI success: vendor={vendor}, total={total}")
+        logger.info(f"Vision AI success: vendor={vendor}, total={total}, date={receipt_date}")
 
     # Step 2: Fallback to Tesseract OCR + regex
     if not total or not vendor:
@@ -244,7 +273,7 @@ async def process_receipt(image_data: bytes, filename: str, db=None):
             from common.repositories import ExpenseRepository
             from common.schemas import ExpenseCreate
             expense_repo = ExpenseRepository(db)
-            today = receipt_date or datetime.utcnow().strftime("%Y-%m-%d")
+            today = receipt_date.isoformat() if receipt_date else datetime.utcnow().strftime("%Y-%m-%d")
             expense_repo.create(
                 receipt_id=receipt.id,
                 category=category or "Other",

@@ -26,6 +26,38 @@ async def lifespan(app: FastAPI):
     try:
         db = get_database()
         db.create_all(Base)
+
+        # Migration: convert receipts.date from VARCHAR to DATE if needed
+        try:
+            engine = db.engine
+            with engine.connect() as conn:
+                # Check current column type
+                result = conn.execute(
+                    __import__("sqlalchemy").text(
+                        "SELECT data_type FROM information_schema.columns "
+                        "WHERE table_name = 'receipts' AND column_name = 'date'"
+                    )
+                )
+                row = result.fetchone()
+                if row and row[0].upper() in ("CHARACTER VARYING", "VARCHAR"):
+                    logger.info("Migrating receipts.date from VARCHAR to DATE...")
+                    # Convert existing DD/MM/YYYY strings to proper dates
+                    conn.execute(
+                        __import__("sqlalchemy").text(
+                            "ALTER TABLE receipts "
+                            "ALTER COLUMN date TYPE DATE "
+                            "USING CASE "
+                            "  WHEN date ~ '^\d{2}/\d{2}/\d{4}$' THEN TO_DATE(date, 'DD/MM/YYYY') "
+                            "  WHEN date ~ '^\d{4}-\d{2}-\d{2}$' THEN date::date "
+                            "  ELSE NULL "
+                            "END"
+                        )
+                    )
+                    conn.commit()
+                    logger.info("✅ receipts.date migrated to DATE type")
+        except Exception as e:
+            logger.warning(f"Migration skipped (non-critical): {e}")
+
         logger.info("✅ Finance Service: database tables verified")
     except Exception as e:
         logger.error(f"Startup error: {e}")

@@ -11,7 +11,7 @@ from common.repositories import (
     InventoryRepository, InvoiceRepository, EmployeeRepository,
 )
 from common.schemas import (
-    ReceiptUploadResponse, ExpenseCreate, ExpenseResponse, ExpenseSummary,
+    ReceiptUploadResponse, ReceiptUpdate, ExpenseCreate, ExpenseResponse, ExpenseSummary,
     InventoryItemCreate, InventoryItemUpdate, InventoryItemResponse,
     InvoiceCreate, InvoiceResponse,
 )
@@ -65,6 +65,27 @@ def delete_receipt(
     repo = ReceiptRepository(db)
     repo.delete(receipt_id)
     return {"message": "Receipt deleted"}
+
+
+@router.put("/receipts/{receipt_id}")
+def update_receipt(
+    receipt_id: int,
+    req: ReceiptUpdate,
+    db: Session = Depends(get_db),
+    _=Depends(get_current_user),
+):
+    """Update receipt fields (vendor, total, date, category, line_items)."""
+    repo = ReceiptRepository(db)
+    updated = repo.update_from_schema(receipt_id, req)
+    return {
+        "receipt_id": updated.id,
+        "vendor": updated.vendor,
+        "total": updated.total,
+        "category": updated.category,
+        "date": updated.date.isoformat() if updated.date else None,
+        "image_url": updated.image_url,
+        "line_items": updated.line_items or [],
+    }
 
 
 # ─── EXPENSES ────────────────────────────────────────
